@@ -283,7 +283,21 @@ export default function CheckoutPage() {
         }),
       });
 
-      const result = await response.json();
+      // Read as text first: if the server returns a non-JSON error page
+      // (e.g. a Vercel timeout), show the real HTTP status instead of a
+      // misleading "network connection" message.
+      const rawBody = await response.text();
+      let result: any;
+      try {
+        result = JSON.parse(rawBody);
+      } catch {
+        console.error("Order creation returned non-JSON response:", response.status, rawBody.slice(0, 300));
+        setSubmitError(
+          `Server error while placing order (HTTP ${response.status}). Please try again in a minute, or WhatsApp +91 99040 10544.`
+        );
+        setIsSubmitting(false);
+        return;
+      }
 
       if (!response.ok || !result.success || !result.orderId) {
         setSubmitError(result.error || "Failed to create order in database. Please check your connection and try again.");
@@ -352,7 +366,9 @@ export default function CheckoutPage() {
       router.push(`/payment?orderId=${result.orderId}`);
     } catch (err: any) {
       console.error("Order creation request failed:", err);
-      setSubmitError("Network connection error while placing order. Please try again.");
+      setSubmitError(
+        `Could not reach the server while placing order (${err?.message || "network error"}). Please check your internet and try again, or WhatsApp +91 99040 10544.`
+      );
       setIsSubmitting(false);
     }
   };
