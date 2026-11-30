@@ -198,18 +198,48 @@ function PaymentContent() {
     setFormError(null);
 
     try {
-      const response = await fetch("/api/orders/payment-submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId: currentOrderId,
-          utrNumber: cleanUtr,
-          paymentMethod: "UPI",
-          screenshotFileName: screenshotFile?.name,
-        }),
+      const requestBody = JSON.stringify({
+        orderId: currentOrderId,
+        utrNumber: cleanUtr,
+        paymentMethod: "UPI",
+        screenshotFileName: screenshotFile?.name,
       });
 
-      const result: SubmitPaymentResponse = await response.json();
+      // Submitting the same UTR again is safe (it just sets the same fields),
+      // so retry automatically on a dropped connection or a non-JSON error page.
+      let result: SubmitPaymentResponse | null = null;
+      let lastProblem = "";
+      for (let attempt = 1; attempt <= 3 && !result; attempt++) {
+        try {
+          const response = await fetch("/api/orders/payment-submit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: requestBody,
+            cache: "no-store",
+          });
+          const rawBody = await response.text();
+          try {
+            result = JSON.parse(rawBody);
+          } catch {
+            lastProblem = `HTTP ${response.status}`;
+            console.error("payment-submit returned non-JSON:", response.status, rawBody.slice(0, 300));
+          }
+        } catch (networkErr: any) {
+          lastProblem = networkErr?.message || "network error";
+          console.error(`payment-submit attempt ${attempt} failed:`, networkErr);
+        }
+        if (!result && attempt < 3) {
+          await new Promise((r) => setTimeout(r, 1500 * attempt));
+        }
+      }
+
+      if (!result) {
+        setFormError(
+          `Could not submit payment details (${lastProblem}). Please try again, or WhatsApp +91 99040 10544 with Order ID ${currentOrderId} and your UTR.`
+        );
+        setIsSubmitting(false);
+        return;
+      }
 
       if (!result.success) {
         setFormError(result.error || "Failed to submit payment details. Please try again.");
@@ -267,7 +297,9 @@ function PaymentContent() {
       setIsSubmitting(false);
     } catch (err: any) {
       console.error("Payment Submission Error:", err);
-      setFormError("Network error while submitting payment details. Please try again.");
+      setFormError(
+        `Could not submit payment details (${err?.message || "unexpected error"}). Please try again, or WhatsApp +91 99040 10544 with your Order ID and UTR.`
+      );
       setIsSubmitting(false);
     }
   };
