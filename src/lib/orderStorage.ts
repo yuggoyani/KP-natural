@@ -194,38 +194,44 @@ export const orderStorage = {
    */
   async updateOrder(orderId: string, updates: Partial<OrderRecord>): Promise<OrderRecord | null> {
     const cleanId = orderId.trim();
-    
-    // Update runtime cache
-    if (runtimeOrders.has(cleanId)) {
-      const existing = runtimeOrders.get(cleanId)!;
-      runtimeOrders.set(cleanId, { ...existing, ...updates, updated_at: new Date().toISOString() });
-    }
+    const updatedAt = new Date().toISOString();
 
     const supabase = getServerSupabaseClient();
 
     if (!supabase) {
+      // Demo mode only (no database configured): keep the in-memory copy in sync.
       console.error("Supabase not configured in updateOrder", getSupabaseDiagnostics());
-      return runtimeOrders.get(cleanId) || null;
+      if (!runtimeOrders.has(cleanId)) return null;
+      const updatedLocal = { ...runtimeOrders.get(cleanId)!, ...updates, updated_at: updatedAt };
+      runtimeOrders.set(cleanId, updatedLocal);
+      return updatedLocal;
     }
 
-    try {
-      const { data, error } = await supabase
-        .from("orders")
-        .update({ ...updates, updated_at: new Date().toISOString() })
-        .eq("order_id", cleanId)
-        .select()
-        .maybeSingle();
+    // The database is the source of truth. Never report success from the
+    // in-memory cache: if the write fails, the caller must see the failure
+    // (e.g. a customer's UTR must not show "submitted" when it was not saved).
+    const { data, error } = await supabase
+      .from("orders")
+      .update({ ...updates, updated_at: updatedAt })
+      .eq("order_id", cleanId)
+      .select()
+      .maybeSingle();
 
-      if (error) {
-        console.error(`Supabase updateOrder(${cleanId}) error:`, error);
-        return runtimeOrders.get(cleanId) || null;
-      }
-
-      return data || runtimeOrders.get(cleanId) || null;
-    } catch (err) {
-      console.error("Supabase updateOrder exception:", err);
-      return runtimeOrders.get(cleanId) || null;
+    if (error) {
+      console.error(`Supabase updateOrder(${cleanId}) error:`, error);
+      throw new Error(`Failed to update order in database: ${error.message}`);
     }
+
+    if (!data) {
+      // No row matched (wrong order ID, or the key is not allowed to update rows).
+      console.error(`Supabase updateOrder(${cleanId}): no row updated`, getSupabaseDiagnostics());
+      return null;
+    }
+
+    if (runtimeOrders.has(cleanId)) {
+      runtimeOrders.set(cleanId, data as OrderRecord);
+    }
+    return data as OrderRecord;
   },
 
   /**

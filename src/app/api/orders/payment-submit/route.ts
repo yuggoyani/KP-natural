@@ -43,7 +43,10 @@ export async function POST(req: NextRequest) {
 
     if (!updated) {
       return NextResponse.json<SubmitPaymentResponse>(
-        { success: false, error: "Order not found in database" },
+        {
+          success: false,
+          error: `We could not save your payment details for order ${cleanId}. Please try again, or WhatsApp +91 99040 10544 with your Order ID and UTR.`,
+        },
         { status: 404 }
       );
     }
@@ -60,7 +63,10 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("Payment Submission Exception:", error);
     return NextResponse.json<SubmitPaymentResponse>(
-      { success: false, error: error.message || "Failed to process payment submission" },
+      {
+        success: false,
+        error: "We could not save your payment details right now. Please try again in a minute, or WhatsApp +91 99040 10544 with your Order ID and UTR.",
+      },
       { status: 500 }
     );
   }
